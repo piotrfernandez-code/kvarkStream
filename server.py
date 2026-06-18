@@ -30,7 +30,7 @@ STREAM_DIR = BASE_DIR / "streams"
 active = {"proc": None, "channel": None, "lock": threading.Lock()}
 
 
-GROUP_ORDER = ["Daily", "Viaplay Sport", "MAX", "Prime Video"]
+GROUP_ORDER = ["Daily", "Viaplay Sport", "MAX", "Prime Video", "All"]
 
 # Daily: specific channels from "Sweden" group
 DAILY_NAMES = {"SVT1 HD SE", "SVT2 HD SE", "TV3 HD SE", "TV4 HD SE"}
@@ -73,12 +73,8 @@ def load_channels(filepath):
                     info_line, url = prev_line, line.strip()
                     prev_line = None
 
-                    # Quick group check before expensive regex
                     group_m = re.search(r'group-title="([^"]*)"', info_line)
                     group = group_m.group(1) if group_m else ""
-                    if group not in WANTED_GROUPS:
-                        continue
-
                     name = info_line.split(",")[-1].strip()
 
                     # Skip placeholders
@@ -86,36 +82,38 @@ def load_channels(filepath):
                         continue
                     if url in seen_urls:
                         continue
-                    # Skip FHD/4K/duplicate variants
-                    if SKIP_RE.search(name):
+                    # Skip VOD/series/movies (non-live content)
+                    if group.startswith("VOD") or "/series/" in url or "/movie/" in url:
                         continue
 
-                    target_group = None
-                    if group == "Sweden":
-                        if name in DAILY_NAMES:
-                            target_group = "Daily"
-                        elif VIAPLAY_MAIN_RE.match(name):
-                            target_group = "Viaplay Sport"
-                    elif group == "Viaplay Sport SE":
-                        target_group = "Viaplay Sport"
-                    elif group == "HBO Max Sports SE":
-                        target_group = "MAX"
-                    elif group == "Prime Sports SE":
-                        target_group = "Prime Video"
+                    logo_m = re.search(r'tvg-logo="([^"]*)"', info_line)
+                    stream_id = url.rstrip("/").split("/")[-1]
 
-                    if target_group:
-                        seen_urls.add(url)
-                        logo_m = re.search(r'tvg-logo="([^"]*)"', info_line)
-                        # Extract stream_id from URL (last path segment)
-                        stream_id = url.rstrip("/").split("/")[-1]
-                        channels.append({
-                            "id": hashlib.md5(url.encode()).hexdigest()[:8],
-                            "name": name,
-                            "url": url,
-                            "logo": logo_m.group(1) if logo_m else "",
-                            "group": target_group,
-                            "stream_id": stream_id,
-                        })
+                    # Determine curated group (if any)
+                    target_group = None
+                    if group in WANTED_GROUPS and not SKIP_RE.search(name):
+                        if group == "Sweden":
+                            if name in DAILY_NAMES:
+                                target_group = "Daily"
+                            elif VIAPLAY_MAIN_RE.match(name):
+                                target_group = "Viaplay Sport"
+                        elif group == "Viaplay Sport SE":
+                            target_group = "Viaplay Sport"
+                        elif group == "HBO Max Sports SE":
+                            target_group = "MAX"
+                        elif group == "Prime Sports SE":
+                            target_group = "Prime Video"
+
+                    seen_urls.add(url)
+                    channels.append({
+                        "id": hashlib.md5(url.encode()).hexdigest()[:8],
+                        "name": name,
+                        "url": url,
+                        "logo": logo_m.group(1) if logo_m else "",
+                        "group": target_group or "All",
+                        "provider_group": group,
+                        "stream_id": stream_id,
+                    })
                 else:
                     prev_line = None
 
@@ -165,7 +163,7 @@ def sort_and_filter(channels):
     result.sort(key=sort_key)
 
     # Assign numbers after sorting
-    starts = {"Daily": 1, "Viaplay Sport": 100, "MAX": 200, "Prime Video": 300}
+    starts = {"Daily": 1, "Viaplay Sport": 100, "MAX": 200, "Prime Video": 300, "All": 1000}
     counters = dict(starts)
     for ch in result:
         g = ch["group"]
@@ -347,6 +345,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_api([{
                 "id": c["id"], "num": c["num"], "name": c["name"],
                 "logo": c["logo"], "group": c["group"],
+                "provider_group": c.get("provider_group", ""),
             } for c in CHANNELS])
         elif path == "/api/epg":
             with _epg_lock:

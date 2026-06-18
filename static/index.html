@@ -211,8 +211,8 @@ setInterval(loadEpg, 300000);
 function renderNav() {
   const grouped = {};
   for (const g of GROUP_ORDER) grouped[g] = [];
-  grouped['All'] = channels.slice();
   for (const c of channels) { if (grouped[c.group]) grouped[c.group].push(c); }
+  grouped['All'] = channels.slice();
 
   const activeCh = activeId ? channels.find(c => c.id === activeId) : null;
 
@@ -289,6 +289,25 @@ function buildProgramList(channelList) {
   return items;
 }
 
+function buildProgRow(item) {
+  const row = document.createElement('div');
+  row.className = 'prog-row' + (item.isPlaying ? ' active' : '') + (item.onNow ? ' on-now' : '');
+  row.onclick = () => { hideTabla(); play(item.c.id); };
+  row.innerHTML = `
+    <div class="prog-time">${item.timeStr || 'Live'}</div>
+    <div class="prog-info">
+      <div class="prog-title">
+        <span>${escHtml(item.progTitle)}</span>
+        ${item.isPlaying ? '<span class="prog-live">LIVE</span>' : ''}
+        ${item.league ? `<span class="prog-league">${escHtml(item.league)}</span>` : ''}
+        <span class="prog-ch-tag">${escHtml(item.chName)}</span>
+      </div>
+      ${item.progDesc ? `<div class="prog-desc">${escHtml(item.progDesc)}</div>` : ''}
+      ${item.progress >= 0 ? `<div class="prog-meta"><div class="prog-progress"><div class="prog-progress-bar" style="width:${item.progress.toFixed(1)}%"></div></div></div>` : ''}
+    </div>`;
+  return row;
+}
+
 function showTabla(filterList) {
   tablaVisible = true;
   // Show PiP mini player if something is playing
@@ -353,46 +372,52 @@ function showTabla(filterList) {
     return;
   }
 
-  // Other groups: chronological list
+  // "All" group: organize by provider group
+  const isAllGroup = (selectedGroup === 'All' && !isSearch);
   const content = document.createElement('div');
-  let lastSlot = '';
 
-  for (const item of items) {
-    let slot;
-    if (!item.timeStr) {
-      slot = 'Now';
-    } else if (item.onNow) {
-      slot = 'On now';
-    } else {
-      slot = item.timeStr.split(':')[0] + ':00';
+  if (isAllGroup) {
+    // Group items by provider_group
+    const byProvider = {};
+    for (const item of items) {
+      const pg = item.c.provider_group || 'Other';
+      if (!byProvider[pg]) byProvider[pg] = [];
+      byProvider[pg].push(item);
     }
-
-    if (slot !== lastSlot) {
+    const sortedGroups = Object.keys(byProvider).sort();
+    for (const pg of sortedGroups) {
       const slotEl = document.createElement('div');
       slotEl.className = 'time-slot';
-      slotEl.textContent = slot;
+      slotEl.textContent = pg + ' (' + byProvider[pg].length + ')';
       content.appendChild(slotEl);
-      lastSlot = slot;
+      for (const item of byProvider[pg]) {
+        content.appendChild(buildProgRow(item));
+      }
     }
+  } else {
+    // Other groups: chronological list
+    let lastSlot = '';
+    for (const item of items) {
+      let slot;
+      if (!item.timeStr) {
+        slot = 'Now';
+      } else if (item.onNow) {
+        slot = 'On now';
+      } else {
+        slot = item.timeStr.split(':')[0] + ':00';
+      }
 
-    const row = document.createElement('div');
-    row.className = 'prog-row' + (item.isPlaying ? ' active' : '') + (item.onNow ? ' on-now' : '');
-    row.onclick = () => { hideTabla(); play(item.c.id); };
-
-    row.innerHTML = `
-      <div class="prog-time">${item.timeStr || 'Live'}</div>
-      <div class="prog-info">
-        <div class="prog-title">
-          <span>${escHtml(item.progTitle)}</span>
-          ${item.isPlaying ? '<span class="prog-live">LIVE</span>' : ''}
-          ${item.league ? `<span class="prog-league">${escHtml(item.league)}</span>` : ''}
-          <span class="prog-ch-tag">${escHtml(item.chName)}</span>
-        </div>
-        ${item.progDesc ? `<div class="prog-desc">${escHtml(item.progDesc)}</div>` : ''}
-        ${item.progress >= 0 ? `<div class="prog-meta"><div class="prog-progress"><div class="prog-progress-bar" style="width:${item.progress.toFixed(1)}%"></div></div></div>` : ''}
-      </div>`;
-    content.appendChild(row);
+      if (slot !== lastSlot) {
+        const slotEl = document.createElement('div');
+        slotEl.className = 'time-slot';
+        slotEl.textContent = slot;
+        content.appendChild(slotEl);
+        lastSlot = slot;
+      }
+      content.appendChild(buildProgRow(item));
+    }
   }
+
   tablaEl.appendChild(content);
   tablaEl.classList.add('visible');
 }
@@ -409,7 +434,7 @@ function doSearch() {
   const matches = channels.filter(c => {
     const p = parseChannel(c.name);
     const ep = epg[c.id];
-    const haystack = (c.name + ' ' + p.title + ' ' + p.sub + ' ' + c.group + (ep ? ' ' + ep.title + ' ' + (ep.desc || '') : '')).toLowerCase();
+    const haystack = (c.name + ' ' + p.title + ' ' + p.sub + ' ' + c.group + ' ' + (c.provider_group || '') + (ep ? ' ' + ep.title + ' ' + (ep.desc || '') : '')).toLowerCase();
     return haystack.includes(q);
   });
   showTabla(matches);
